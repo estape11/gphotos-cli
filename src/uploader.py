@@ -43,7 +43,11 @@ class Uploader:
         return creds
 
     def upload_photos(self, directory):
-        image_files = [f for f in os.listdir(directory) if f.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp'))]
+        image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.bmp'}
+        image_files = [
+            f for f in os.listdir(directory) 
+            if os.path.isfile(os.path.join(directory, f)) and f.lower().endswith(tuple(image_extensions))
+        ]
         if not image_files:
             click.echo("No image files found in the specified directory.")
             return
@@ -88,10 +92,16 @@ class Uploader:
             ).execute()
 
             result = create_response.get('newMediaItemResults', [])[0]
-            if 'status' in result and result['status'].get('message') == 'OK':
+            status = result.get('status', {})
+            message = status.get('message', 'Unknown error')
+
+            if message.lower() in ('ok', 'success'):
                 click.echo(f"Successfully uploaded {os.path.basename(image_path)}")
+            # Handle cases where the image was already uploaded, which Google reports as an error
+            elif 'is already in the library' in message:
+                 click.echo(f"Skipped {os.path.basename(image_path)} (already in library)")
             else:
-                click.echo(f"Failed to create media item for {os.path.basename(image_path)}: {result.get('status', 'Unknown error')}")
+                click.echo(f"Failed to create media item for {os.path.basename(image_path)}: {message}")
 
         except Exception as e:
             click.echo(f"An error occurred during the upload of {os.path.basename(image_path)}: {e}")
