@@ -48,65 +48,68 @@ class Uploader:
 
         image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.bmp'}
         image_files = [
-            f for f in os.listdir(directory) 
+            f for f in os.listdir(directory)
             if os.path.isfile(os.path.join(directory, f)) and f.lower().endswith(tuple(image_extensions))
         ]
         if not image_files:
             click.echo("No image files found in the specified directory.")
             return
 
+        upload_tokens = []
         for image_file in image_files:
             full_path = os.path.join(directory, image_file)
-            self._upload_single_photo(full_path, self.creds, uploaded_dir)
+            token = self._get_upload_token(full_path)
+            if token:
+                upload_tokens.append({'path': full_path, 'token': token})
 
-    def _upload_single_photo(self, image_path, creds, uploaded_dir):
+        # Process in batches of 50
+        for i in range(0, len(upload_tokens), 50):
+            batch = upload_tokens[i:i + 50]
+            new_media_items = [
+                {
+                    "description": os.path.basename(item['path']),
+                    "simpleMediaItem": {
+                        "uploadToken": item['token']
+                    }
+                } for item in batch
+            ]
+
+            try:
+                create_response = self.service.mediaItems().batchCreate(
+                    body={"newMediaItems": new_media_items}
+                ).execute()
+
+                for i, result in enumerate(create_response.get('newMediaItemResults', [])):
+                    status = result.get('status', {})
+                    message = status.get('message', 'Unknown error')
+                    original_path = batch[i]['path']
+                    file_name = os.path.basename(original_path)
+
+                    if message.lower() in ('ok', 'success'):
+                        click.echo(f"Successfully uploaded {file_name}")
+                        os.rename(original_path, os.path.join(uploaded_dir, file_name))
+                    elif 'is already in the library' in message:
+                        click.echo(f"Skipped {file_name} (already in library)")
+                        os.rename(original_path, os.path.join(uploaded_dir, file_name))
+                    else:
+                        click.echo(f"Failed to create media item for {file_name}: {message}")
+
+            except Exception as e:
+                click.echo(f"An error occurred during batch creation: {e}")
+
+    def _get_upload_token(self, image_path):
         try:
-            # Step 1: Get the upload URL
             upload_url = "https://photoslibrary.googleapis.com/v1/uploads"
-            
-            # Step 2: Upload the image and get an upload token
             with open(image_path, 'rb') as image_file:
                 headers = {
-                    'Authorization': 'Bearer ' + creds.token,
+                    'Authorization': 'Bearer ' + self.creds.token,
                     'Content-Type': 'application/octet-stream',
                     'X-Goog-Upload-File-Name': os.path.basename(image_path),
                     'X-Goog-Upload-Protocol': 'raw',
                 }
                 response = requests.post(upload_url, data=image_file, headers=headers)
                 response.raise_for_status()
-                upload_token = response.content.decode('utf-8')
-
-            if not upload_token:
-                click.echo(f"Failed to get upload token for {os.path.basename(image_path)}")
-                return
-
-            # Step 3: Create the media item
-            create_response = self.service.mediaItems().batchCreate(
-                body={
-                    "newMediaItems": [
-                        {
-                            "description": os.path.basename(image_path),
-                            "simpleMediaItem": {
-                                "uploadToken": upload_token
-                            }
-                        }
-                    ]
-                }
-            ).execute()
-
-            result = create_response.get('newMediaItemResults', [])[0]
-            status = result.get('status', {})
-            message = status.get('message', 'Unknown error')
-
-            if message.lower() in ('ok', 'success'):
-                click.echo(f"Successfully uploaded {os.path.basename(image_path)}")
-                os.rename(image_path, os.path.join(uploaded_dir, os.path.basename(image_path)))
-            # Handle cases where the image was already uploaded, which Google reports as an error
-            elif 'is already in the library' in message:
-                 click.echo(f"Skipped {os.path.basename(image_path)} (already in library)")
-                 os.rename(image_path, os.path.join(uploaded_dir, os.path.basename(image_path)))
-            else:
-                click.echo(f"Failed to create media item for {os.path.basename(image_path)}: {message}")
-
+                return response.content.decode('utf-8')
         except Exception as e:
-            click.echo(f"An error occurred during the upload of {os.path.basename(image_path)}: {e}")
+            click.echo(f"Failed to get upload token for {os.path.basename(image_path)}: {e}")
+            return None
