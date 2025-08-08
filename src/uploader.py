@@ -1,11 +1,13 @@
 import os
 import pickle
+import time
 import click
 import requests
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build_from_document
 from googleapiclient.http import MediaFileUpload
+from googleapiclient.errors import HttpError
 
 class Uploader:
     def __init__(self, api_service_name, api_version, scopes):
@@ -84,48 +86,73 @@ class Uploader:
                 } for item in batch
             ]
 
-            try:
-                create_response = self.service.mediaItems().batchCreate(
-                    body={"newMediaItems": new_media_items}
-                ).execute()
+            retries = 3
+            delay = 5
+            for j in range(retries + 1):
+                try:
+                    create_response = self.service.mediaItems().batchCreate(
+                        body={"newMediaItems": new_media_items}
+                    ).execute()
 
-                for i, result in enumerate(create_response.get('newMediaItemResults', [])):
-                    status = result.get('status', {})
-                    message = status.get('message', 'Unknown error')
-                    original_path = batch[i]['path']
-                    file_name = os.path.basename(original_path)
+                    for k, result in enumerate(create_response.get('newMediaItemResults', [])):
+                        status = result.get('status', {})
+                        message = status.get('message', 'Unknown error')
+                        original_path = batch[k]['path']
+                        file_name = os.path.basename(original_path)
 
-                    if message.lower() in ('ok', 'success'):
-                        click.echo(f"Successfully uploaded {file_name}")
-                        os.rename(original_path, os.path.join(uploaded_dir, file_name))
-                    elif 'is already in the library' in message:
-                        click.echo(f"Skipped {file_name} (already in library)")
-                        os.rename(original_path, os.path.join(uploaded_dir, file_name))
+                        if message.lower() in ('ok', 'success'):
+                            click.echo(f"Successfully uploaded {file_name}")
+                            os.rename(original_path, os.path.join(uploaded_dir, file_name))
+                        elif 'is already in the library' in message:
+                            click.echo(f"Skipped {file_name} (already in library)")
+                            os.rename(original_path, os.path.join(uploaded_dir, file_name))
+                        else:
+                            click.echo(f"Failed to create media item for {file_name}: {message}")
+                            os.rename(original_path, os.path.join(failed_dir, file_name))
+                    break  # Success, break from retry loop
+
+                except HttpError as e:
+                    if e.resp.status in [429, 500, 502, 503, 504] and j < retries:
+                        click.echo(f"An error occurred during batch creation: {e}. Retrying in {delay} seconds...")
+                        time.sleep(delay)
+                        delay *= 2
                     else:
-                        click.echo(f"Failed to create media item for {file_name}: {message}")
-                        os.rename(original_path, os.path.join(failed_dir, file_name))
-
-            except Exception as e:
-                click.echo(f"An error occurred during batch creation: {e}")
-                # Move all files in the batch to failed
-                for item in batch:
-                    original_path = item['path']
-                    file_name = os.path.basename(original_path)
-                    os.rename(original_path, os.path.join(failed_dir, file_name))
+                        click.echo(f"A non-retryable error occurred during batch creation: {e}")
+                        for item in batch:
+                            os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
+                        break
+                except Exception as e:
+                    click.echo(f"An unexpected error occurred during batch creation: {e}")
+                    if j < retries:
+                        click.echo(f"Retrying in {delay} seconds...")
+                        time.sleep(delay)
+                        delay *= 2
+                    else:
+                        for item in batch:
+                            os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
 
     def _get_upload_token(self, image_path):
-        try:
-            upload_url = "https://photoslibrary.googleapis.com/v1/uploads"
-            with open(image_path, 'rb') as image_file:
-                headers = {
-                    'Authorization': 'Bearer ' + self.creds.token,
-                    'Content-Type': 'application/octet-stream',
-                    'X-Goog-Upload-File-Name': os.path.basename(image_path),
-                    'X-Goog-Upload-Protocol': 'raw',
-                }
-                response = requests.post(upload_url, data=image_file, headers=headers)
-                response.raise_for_status()
-                return response.content.decode('utf-8')
-        except Exception as e:
-            click.echo(f"Failed to get upload token for {os.path.basename(image_path)}: {e}")
-            return None
+        retries = 3
+        delay = 1
+        for i in range(retries + 1):
+            try:
+                upload_url = "https://photoslibrary.googleapis.com/v1/uploads"
+                with open(image_path, 'rb') as image_file:
+                    headers = {
+                        'Authorization': 'Bearer ' + self.creds.token,
+                        'Content-Type': 'application/octet-stream',
+                        'X-Goog-Upload-File-Name': os.path.basename(image_path),
+                        'X-Goog-Upload-Protocol': 'raw',
+                    }
+                    response = requests.post(upload_url, data=image_file, headers=headers)
+                    response.raise_for_status()
+                    return response.content.decode('utf-8')
+            except requests.exceptions.RequestException as e:
+                if i < retries:
+                    click.echo(f"Failed to get upload token for {os.path.basename(image_path)}: {e}. Retrying in {delay} seconds...")
+                    time.sleep(delay)
+                    delay *= 2
+                else:
+                    click.echo(f"Giving up on {os.path.basename(image_path)} after {retries} retries.")
+                    return None
+        return None
