@@ -124,7 +124,7 @@ class Uploader:
                     body={"newMediaItems": new_media_items}
                 ).execute()
 
-                next_batch = []
+                items_to_retry = []
                 results = create_response.get('newMediaItemResults', [])
                 for j, result in enumerate(results):
                     status = result.get('status', {})
@@ -139,22 +139,23 @@ class Uploader:
                         click.echo(f"Skipped {file_name} (already in library)")
                         os.rename(original_item['path'], os.path.join(uploaded_dir, file_name))
                     else:
-                        # This is a retryable error
                         click.echo(f"Failed to create media item for {file_name}: {message}. Will retry.")
-                        next_batch.append(original_item)
+                        items_to_retry.append(original_item)
                 
-                batch = next_batch
-                if not batch:
-                    break # All items processed successfully
+                if not items_to_retry:
+                    batch = []
+                    break 
+
+                batch = items_to_retry
 
             except HttpError as e:
                 if e.resp.status in [429, 500, 502, 503, 504]:
-                    click.echo(f"An error occurred during batch creation: {e}. Retrying entire batch...")
+                    click.echo(f"A server error occurred during batch creation: {e}. Retrying entire batch...")
                 else:
-                    click.echo(f"A non-retryable error occurred during batch creation: {e}")
+                    click.echo(f"A non-retryable HTTP error occurred during batch creation: {e}")
                     for item in batch:
                         os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
-                    batch = [] # Empty the batch to stop retrying
+                    batch = []
                     break
             except Exception as e:
                 click.echo(f"An unexpected error occurred during batch creation: {e}")
@@ -163,6 +164,17 @@ class Uploader:
                 click.echo(f"Retrying {len(batch)} items in {delay} seconds...")
                 time.sleep(delay)
                 delay *= 2
+                
+                # Regenerate tokens for the next retry attempt
+                new_batch = []
+                for item in batch:
+                    click.echo(f"Re-reading file to get new token for {os.path.basename(item['path'])}")
+                    token = self._get_upload_token(item['path'])
+                    if token:
+                        new_batch.append({'path': item['path'], 'token': token})
+                    else:
+                        os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
+                batch = new_batch
 
         # Move any remaining items in the batch to failed
         if batch:
