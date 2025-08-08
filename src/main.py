@@ -1,4 +1,5 @@
 import click
+from src.uploader import Uploader
 
 @click.group()
 def cli():
@@ -9,6 +10,10 @@ def cli():
 def upload(directory):
     """Uploads photos from a directory to Google Photos."""
     click.echo(f"Uploading photos from {directory}")
+    
+    scopes = ['https://www.googleapis.com/auth/photoslibrary.appendonly']
+    uploader = Uploader('photoslibrary', 'v1', scopes)
+    uploader.upload_photos(directory)
 
 if __name__ == '__main__':
     cli()
