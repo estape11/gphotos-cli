@@ -183,6 +183,11 @@ class Uploader:
                 os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
 
     def _get_upload_token(self, image_path):
+        if self.creds and self.creds.expired and self.creds.refresh_token:
+            self.creds.refresh(Request())
+            with open('token.pickle', 'wb') as token:
+                pickle.dump(self.creds, token)
+
         retries = 3
         delay = 1
         for i in range(retries + 1):

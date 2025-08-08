@@ -1,5 +1,5 @@
 # Ignore sensitive files and virtual environment directories
-client_secret.json
+client_secret*.json
 token.pickle
 venv/
 .venv/
