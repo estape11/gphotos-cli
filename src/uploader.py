@@ -43,6 +43,9 @@ class Uploader:
         return creds
 
     def upload_photos(self, directory):
+        uploaded_dir = os.path.join(directory, 'uploaded')
+        os.makedirs(uploaded_dir, exist_ok=True)
+
         image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.bmp'}
         image_files = [
             f for f in os.listdir(directory) 
@@ -54,9 +57,9 @@ class Uploader:
 
         for image_file in image_files:
             full_path = os.path.join(directory, image_file)
-            self._upload_single_photo(full_path, self.creds)
+            self._upload_single_photo(full_path, self.creds, uploaded_dir)
 
-    def _upload_single_photo(self, image_path, creds):
+    def _upload_single_photo(self, image_path, creds, uploaded_dir):
         try:
             # Step 1: Get the upload URL
             upload_url = "https://photoslibrary.googleapis.com/v1/uploads"
@@ -97,9 +100,11 @@ class Uploader:
 
             if message.lower() in ('ok', 'success'):
                 click.echo(f"Successfully uploaded {os.path.basename(image_path)}")
+                os.rename(image_path, os.path.join(uploaded_dir, os.path.basename(image_path)))
             # Handle cases where the image was already uploaded, which Google reports as an error
             elif 'is already in the library' in message:
                  click.echo(f"Skipped {os.path.basename(image_path)} (already in library)")
+                 os.rename(image_path, os.path.join(uploaded_dir, os.path.basename(image_path)))
             else:
                 click.echo(f"Failed to create media item for {os.path.basename(image_path)}: {message}")
 
