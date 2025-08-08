@@ -44,7 +44,9 @@ class Uploader:
 
     def upload_photos(self, directory):
         uploaded_dir = os.path.join(directory, 'uploaded')
+        failed_dir = os.path.join(directory, 'failed')
         os.makedirs(uploaded_dir, exist_ok=True)
+        os.makedirs(failed_dir, exist_ok=True)
 
         image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.bmp'}
         image_files = [
@@ -61,6 +63,9 @@ class Uploader:
             token = self._get_upload_token(full_path)
             if token:
                 upload_tokens.append({'path': full_path, 'token': token})
+            else:
+                # Move files that failed to get a token
+                os.rename(full_path, os.path.join(failed_dir, os.path.basename(full_path)))
 
         # Process in batches of 50
         for i in range(0, len(upload_tokens), 50):
@@ -93,9 +98,15 @@ class Uploader:
                         os.rename(original_path, os.path.join(uploaded_dir, file_name))
                     else:
                         click.echo(f"Failed to create media item for {file_name}: {message}")
+                        os.rename(original_path, os.path.join(failed_dir, file_name))
 
             except Exception as e:
                 click.echo(f"An error occurred during batch creation: {e}")
+                # Move all files in the batch to failed
+                for item in batch:
+                    original_path = item['path']
+                    file_name = os.path.basename(original_path)
+                    os.rename(original_path, os.path.join(failed_dir, file_name))
 
     def _get_upload_token(self, image_path):
         try:
