@@ -3,7 +3,7 @@ import pickle
 import click
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
-from googleapiclient.discovery import build
+from googleapiclient.discovery import build_from_document
 from googleapiclient.http import MediaFileUpload
 
 class Uploader:
@@ -15,7 +15,9 @@ class Uploader:
 
     def _get_service(self):
         creds = self._get_credentials()
-        return build(self.api_service_name, self.api_version, credentials=creds, static_discovery=False)
+        with open('photoslibrary_v1.json', 'r') as f:
+            doc = f.read()
+        return build_from_document(doc, credentials=creds)
 
     def _get_credentials(self):
         creds = None
