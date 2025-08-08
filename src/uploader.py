@@ -12,13 +12,13 @@ class Uploader:
         self.api_service_name = api_service_name
         self.api_version = api_version
         self.scopes = scopes
+        self.creds = self._get_credentials()
         self.service = self._get_service()
 
     def _get_service(self):
-        creds = self._get_credentials()
         with open('photoslibrary_v1.json', 'r') as f:
             doc = f.read()
-        return build_from_document(doc, credentials=creds)
+        return build_from_document(doc, credentials=self.creds)
 
     def _get_credentials(self):
         creds = None
@@ -50,9 +50,9 @@ class Uploader:
 
         for image_file in image_files:
             full_path = os.path.join(directory, image_file)
-            self._upload_single_photo(full_path)
+            self._upload_single_photo(full_path, self.creds)
 
-    def _upload_single_photo(self, image_path):
+    def _upload_single_photo(self, image_path, creds):
         try:
             # Step 1: Get the upload URL
             upload_url = "https://photoslibrary.googleapis.com/v1/uploads"
@@ -60,7 +60,7 @@ class Uploader:
             # Step 2: Upload the image and get an upload token
             with open(image_path, 'rb') as image_file:
                 headers = {
-                    'Authorization': 'Bearer ' + self.service._credentials.token,
+                    'Authorization': 'Bearer ' + creds.token,
                     'Content-Type': 'application/octet-stream',
                     'X-Goog-Upload-File-Name': os.path.basename(image_path),
                     'X-Goog-Upload-Protocol': 'raw',
