@@ -77,59 +77,85 @@ class Uploader:
         # Process in batches of 50
         for i in range(0, len(upload_tokens), 50):
             batch = upload_tokens[i:i + 50]
-            new_media_items = [
-                {
-                    "description": os.path.basename(item['path']),
-                    "simpleMediaItem": {
-                        "uploadToken": item['token']
-                    }
-                } for item in batch
-            ]
+            self._create_media_items_with_retry(batch, uploaded_dir, failed_dir)
 
-            retries = 3
-            delay = 5
-            for j in range(retries + 1):
-                try:
-                    create_response = self.service.mediaItems().batchCreate(
-                        body={"newMediaItems": new_media_items}
-                    ).execute()
+    def upload_single_file(self, file_path):
+        directory = os.path.dirname(file_path)
+        uploaded_dir = os.path.join(directory, 'uploaded')
+        failed_dir = os.path.join(directory, 'failed')
+        os.makedirs(uploaded_dir, exist_ok=True)
+        os.makedirs(failed_dir, exist_ok=True)
 
-                    for k, result in enumerate(create_response.get('newMediaItemResults', [])):
-                        status = result.get('status', {})
-                        message = status.get('message', 'Unknown error')
-                        original_path = batch[k]['path']
-                        file_name = os.path.basename(original_path)
+        media_extensions = {
+            # Photos
+            '.png', '.jpg', '.jpeg', '.gif', '.bmp',
+            # Videos
+            '.mp4', '.mov', '.mkv', '.avi', '.wmv', '.m4v', '.mpg'
+        }
+        if not file_path.lower().endswith(tuple(media_extensions)):
+            return
 
-                        if message.lower() in ('ok', 'success'):
-                            click.echo(f"Successfully uploaded {file_name}")
-                            os.rename(original_path, os.path.join(uploaded_dir, file_name))
-                        elif 'is already in the library' in message:
-                            click.echo(f"Skipped {file_name} (already in library)")
-                            os.rename(original_path, os.path.join(uploaded_dir, file_name))
-                        else:
-                            click.echo(f"Failed to create media item for {file_name}: {message}")
-                            os.rename(original_path, os.path.join(failed_dir, file_name))
-                    break  # Success, break from retry loop
+        token = self._get_upload_token(file_path)
+        if token:
+            batch = [{'path': file_path, 'token': token}]
+            self._create_media_items_with_retry(batch, uploaded_dir, failed_dir)
+        else:
+            os.rename(file_path, os.path.join(failed_dir, os.path.basename(file_path)))
 
-                except HttpError as e:
-                    if e.resp.status in [429, 500, 502, 503, 504] and j < retries:
-                        click.echo(f"An error occurred during batch creation: {e}. Retrying in {delay} seconds...")
-                        time.sleep(delay)
-                        delay *= 2
+    def _create_media_items_with_retry(self, batch, uploaded_dir, failed_dir):
+        new_media_items = [
+            {
+                "description": os.path.basename(item['path']),
+                "simpleMediaItem": {
+                    "uploadToken": item['token']
+                }
+            } for item in batch
+        ]
+
+        retries = 3
+        delay = 5
+        for j in range(retries + 1):
+            try:
+                create_response = self.service.mediaItems().batchCreate(
+                    body={"newMediaItems": new_media_items}
+                ).execute()
+
+                for k, result in enumerate(create_response.get('newMediaItemResults', [])):
+                    status = result.get('status', {})
+                    message = status.get('message', 'Unknown error')
+                    original_path = batch[k]['path']
+                    file_name = os.path.basename(original_path)
+
+                    if message.lower() in ('ok', 'success'):
+                        click.echo(f"Successfully uploaded {file_name}")
+                        os.rename(original_path, os.path.join(uploaded_dir, file_name))
+                    elif 'is already in the library' in message:
+                        click.echo(f"Skipped {file_name} (already in library)")
+                        os.rename(original_path, os.path.join(uploaded_dir, file_name))
                     else:
-                        click.echo(f"A non-retryable error occurred during batch creation: {e}")
-                        for item in batch:
-                            os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
-                        break
-                except Exception as e:
-                    click.echo(f"An unexpected error occurred during batch creation: {e}")
-                    if j < retries:
-                        click.echo(f"Retrying in {delay} seconds...")
-                        time.sleep(delay)
-                        delay *= 2
-                    else:
-                        for item in batch:
-                            os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
+                        click.echo(f"Failed to create media item for {file_name}: {message}")
+                        os.rename(original_path, os.path.join(failed_dir, file_name))
+                break  # Success, break from retry loop
+
+            except HttpError as e:
+                if e.resp.status in [429, 500, 502, 503, 504] and j < retries:
+                    click.echo(f"An error occurred during batch creation: {e}. Retrying in {delay} seconds...")
+                    time.sleep(delay)
+                    delay *= 2
+                else:
+                    click.echo(f"A non-retryable error occurred during batch creation: {e}")
+                    for item in batch:
+                        os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
+                    break
+            except Exception as e:
+                click.echo(f"An unexpected error occurred during batch creation: {e}")
+                if j < retries:
+                    click.echo(f"Retrying in {delay} seconds...")
+                    time.sleep(delay)
+                    delay *= 2
+                else:
+                    for item in batch:
+                        os.rename(item['path'], os.path.join(failed_dir, os.path.basename(item['path'])))
 
     def _get_upload_token(self, image_path):
         retries = 3
