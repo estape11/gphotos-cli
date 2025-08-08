@@ -48,18 +48,23 @@ class Uploader:
         os.makedirs(uploaded_dir, exist_ok=True)
         os.makedirs(failed_dir, exist_ok=True)
 
-        image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.bmp'}
-        image_files = [
+        media_extensions = {
+            # Photos
+            '.png', '.jpg', '.jpeg', '.gif', '.bmp',
+            # Videos
+            '.mp4', '.mov', '.mkv', '.avi', '.wmv', '.m4v', '.mpg'
+        }
+        media_files = [
             f for f in os.listdir(directory)
-            if os.path.isfile(os.path.join(directory, f)) and f.lower().endswith(tuple(image_extensions))
+            if os.path.isfile(os.path.join(directory, f)) and f.lower().endswith(tuple(media_extensions))
         ]
-        if not image_files:
-            click.echo("No image files found in the specified directory.")
+        if not media_files:
+            click.echo("No media files found in the specified directory.")
             return
 
         upload_tokens = []
-        for image_file in image_files:
-            full_path = os.path.join(directory, image_file)
+        for media_file in media_files:
+            full_path = os.path.join(directory, media_file)
             token = self._get_upload_token(full_path)
             if token:
                 upload_tokens.append({'path': full_path, 'token': token})
