@@ -1,6 +1,7 @@
 import os
 import pickle
 import click
+import requests
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build_from_document
@@ -53,30 +54,44 @@ class Uploader:
 
     def _upload_single_photo(self, image_path):
         try:
-            upload_token_response = self.service.uploads().upload(
-                body=MediaFileUpload(image_path, resumable=True)
+            # Step 1: Get the upload URL
+            upload_url = "https://photoslibrary.googleapis.com/v1/uploads"
+            
+            # Step 2: Upload the image and get an upload token
+            with open(image_path, 'rb') as image_file:
+                headers = {
+                    'Authorization': 'Bearer ' + self.service._credentials.token,
+                    'Content-Type': 'application/octet-stream',
+                    'X-Goog-Upload-File-Name': os.path.basename(image_path),
+                    'X-Goog-Upload-Protocol': 'raw',
+                }
+                response = requests.post(upload_url, data=image_file, headers=headers)
+                response.raise_for_status()
+                upload_token = response.content.decode('utf-8')
+
+            if not upload_token:
+                click.echo(f"Failed to get upload token for {os.path.basename(image_path)}")
+                return
+
+            # Step 3: Create the media item
+            create_response = self.service.mediaItems().batchCreate(
+                body={
+                    "newMediaItems": [
+                        {
+                            "description": os.path.basename(image_path),
+                            "simpleMediaItem": {
+                                "uploadToken": upload_token
+                            }
+                        }
+                    ]
+                }
             ).execute()
 
-            upload_token = upload_token_response.get('uploadToken')
-
-            if upload_token:
-                create_item_response = self.service.mediaItems().batchCreate(
-                    body={
-                        "newMediaItems": [
-                            {
-                                "simpleMediaItem": {
-                                    "uploadToken": upload_token
-                                }
-                            }
-                        ]
-                    }
-                ).execute()
-                
-                status = create_item_response["newMediaItemResults"][0].get("status")
-                if status.get("message") == "OK":
-                    click.echo(f"Successfully uploaded {os.path.basename(image_path)}")
-                else:
-                    click.echo(f"Failed to upload {os.path.basename(image_path)}: {status.get('message')}")
+            result = create_response.get('newMediaItemResults', [])[0]
+            if 'status' in result and result['status'].get('message') == 'OK':
+                click.echo(f"Successfully uploaded {os.path.basename(image_path)}")
+            else:
+                click.echo(f"Failed to create media item for {os.path.basename(image_path)}: {result.get('status', 'Unknown error')}")
 
         except Exception as e:
-            click.echo(f"An error occurred: {e}")
+            click.echo(f"An error occurred during the upload of {os.path.basename(image_path)}: {e}")
