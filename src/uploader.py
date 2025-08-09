@@ -205,6 +205,9 @@ class Uploader:
                     response = requests.post(upload_url, data=image_file, headers=headers)
                     response.raise_for_status()
                     return response.content.decode('utf-8')
+            except FileNotFoundError:
+                # File was moved or deleted, probably by another process.
+                return None
             except requests.exceptions.RequestException as e:
                 if i < retries:
                     click.echo(f"Failed to get upload token for {os.path.basename(image_path)}: {e}. Retrying in {delay} seconds...")
