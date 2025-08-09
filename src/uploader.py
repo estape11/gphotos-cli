@@ -58,7 +58,9 @@ class Uploader:
         }
         media_files = [
             f for f in os.listdir(directory)
-            if os.path.isfile(os.path.join(directory, f)) and f.lower().endswith(tuple(media_extensions))
+            if os.path.isfile(os.path.join(directory, f)) 
+            and f.lower().endswith(tuple(media_extensions))
+            and not f.startswith('_temp_')
         ]
         if not media_files:
             click.echo("No media files found in the specified directory.")
@@ -92,7 +94,7 @@ class Uploader:
             # Videos
             '.mp4', '.mov', '.mkv', '.avi', '.wmv', '.m4v', '.mpg'
         }
-        if not file_path.lower().endswith(tuple(media_extensions)):
+        if not file_path.lower().endswith(tuple(media_extensions)) or os.path.basename(file_path).startswith('_temp_'):
             return
 
         token = self._get_upload_token(file_path)
