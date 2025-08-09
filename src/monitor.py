@@ -12,24 +12,26 @@ class NewFileHandler(FileSystemEventHandler):
             click.echo(f"New file detected: {event.src_path}")
             self.uploader.upload_single_file(event.src_path)
 
-def start_monitoring(uploader, directory):
+def start_monitoring(uploader, directory, periodic_scan_enabled=True):
     click.echo(f"Monitoring {directory}...")
     click.echo("New files will be uploaded instantly via watchdog.")
-    click.echo("A full directory scan will run every 10 seconds as a fallback.")
+    if periodic_scan_enabled:
+        click.echo("A full directory scan will run every 10 seconds as a fallback.")
 
     event_handler = NewFileHandler(uploader)
     observer = Observer()
     observer.schedule(event_handler, directory, recursive=False)
     observer.start()
 
-    # Perform an initial scan to upload any pre-existing files
-    click.echo("Performing initial scan of the directory...")
-    uploader.upload_photos(directory)
-    last_check = time.time()
+    if periodic_scan_enabled:
+        # Perform an initial scan to upload any pre-existing files
+        click.echo("Performing initial scan of the directory...")
+        uploader.upload_photos(directory)
+        last_check = time.time()
 
     try:
         while True:
-            if time.time() - last_check >= 10:
+            if periodic_scan_enabled and (time.time() - last_check >= 10):
                 click.echo("Performing periodic scan...")
                 uploader.upload_photos(directory)
                 last_check = time.time()
